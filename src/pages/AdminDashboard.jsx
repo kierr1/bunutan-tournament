@@ -1,12 +1,21 @@
 import { useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { supabase, errorMessage } from '../supabaseClient';
 import { useTournament } from '../hooks/useTournament';
+import { TEAM_COUNT } from '../config';
 import Bracket from '../components/Bracket';
 import ConfirmDialog from '../components/ConfirmDialog';
+import Icon from '../components/Icons';
+import { Brand } from '../components/Layout';
 import StatusBanner from '../components/StatusBanner';
 import Winners from '../components/Winners';
+
+const NAV = [
+  { key: 'overview', label: 'Overview', short: 'Overview', icon: 'grid' },
+  { key: 'teams', label: 'Team Management', short: 'Teams', icon: 'users' },
+  { key: 'bunutan', label: 'Bunutan Management', short: 'Bunutan', icon: 'cards' },
+];
 
 function friendly(error) {
   const msg = errorMessage(error);
@@ -19,13 +28,23 @@ function friendly(error) {
 
 export default function AdminDashboard({ auth }) {
   // Frontend guard (UX only). The database enforces the real permissions.
-  if (auth.loading) return <p className="muted">Checking session…</p>;
+  if (auth.loading) {
+    return (
+      <div className="state-msg" role="status">
+        <span className="spinner" /> Checking session…
+      </div>
+    );
+  }
   if (!auth.session || !auth.isAdmin) return <Navigate to="/admin/login" replace />;
   return <Dashboard auth={auth} />;
 }
 
 function Dashboard({ auth }) {
   const t = useTournament();
+  const [view, setView] = useState(() => {
+    const h = window.location.hash.slice(1);
+    return NAV.some((n) => n.key === h) ? h : 'overview';
+  });
   const [newName, setNewName] = useState('');
   const [editing, setEditing] = useState(null); // {id, name}
   const [dialog, setDialog] = useState(null);
@@ -34,13 +53,27 @@ function Dashboard({ auth }) {
   const [dialogError, setDialogError] = useState('');
   const [copied, setCopied] = useState(false);
 
-  if (t.loading) return <p className="muted">Loading dashboard…</p>;
-  if (t.error) return <p className="alert alert-error">Couldn't load data: {t.error}</p>;
+  if (t.loading) {
+    return (
+      <div className="state-msg" role="status">
+        <span className="spinner" /> Loading dashboard…
+      </div>
+    );
+  }
+  if (t.error) return <p className="alert alert-error" style={{ margin: 20 }}>Couldn't load data: {t.error}</p>;
 
   const locked = t.flags.bunutan_locked;
   const resultsLocked = t.flags.results_locked;
   const drawUrl = `${window.location.origin}/draw`;
-  const allDrawn = t.teams.length === 7 && t.drawnCount === 7;
+  const allDrawn = t.teams.length === TEAM_COUNT && t.drawnCount === TEAM_COUNT;
+  const matchTotal = t.matches.length || 5;
+
+  const go = (key) => {
+    setView(key);
+    setNotice('');
+    window.history.replaceState(null, '', `#${key}`);
+    window.scrollTo({ top: 0 });
+  };
 
   const closeDialog = () => {
     setDialog(null);
@@ -90,178 +123,273 @@ function Dashboard({ auth }) {
     }
   }
 
+  const current = NAV.find((n) => n.key === view);
+
   return (
-    <>
-      <div className="admin-bar">
-        <div>
-          <p className="eyebrow">Super Admin</p>
-          <h1>Tournament dashboard</h1>
-          <p className="muted small">Signed in as {auth.session.user.email}</p>
-        </div>
-        <button className="btn btn-ghost" onClick={auth.signOut}>Log out</button>
-      </div>
-
-      {notice && <p className="alert alert-error">{notice}</p>}
-      <StatusBanner status={t.status} />
-      <Winners winners={t.winners} locked={resultsLocked} />
-
-      {/* ---------- Share ---------- */}
-      <section className="card share-card">
-        <div>
-          <h2>Share the bunutan</h2>
-          <p className="muted">Teams scan the QR code or open the link. No account needed.</p>
-          <div className="link-row">
-            <input className="input" readOnly value={drawUrl} onFocus={(e) => e.target.select()} />
-            <button className="btn btn-ghost" onClick={copyLink}>{copied ? 'Copied' : 'Copy'}</button>
-          </div>
-        </div>
-        <div className="qr" aria-label="QR code for the draw page">
-          <QRCodeSVG value={drawUrl} size={132} marginSize={2} />
-        </div>
-      </section>
-
-      {/* ---------- Teams ---------- */}
-      <section className="card">
-        <div className="card-head">
-          <h2>Teams</h2>
-          <span className="muted small">{t.teams.length} of 7 registered · {t.drawnCount} drawn</span>
-        </div>
-
-        {!locked && (
-          <form className="link-row" onSubmit={addTeam}>
-            <input
-              className="input"
-              placeholder={t.teams.length >= 7 ? 'All seven teams registered' : 'New team name'}
-              value={newName}
-              maxLength={60}
-              disabled={t.teams.length >= 7 || busy}
-              onChange={(e) => setNewName(e.target.value)}
-            />
-            <button className="btn btn-primary" disabled={t.teams.length >= 7 || busy || !newName.trim()}>
-              Add team
+    <div className="admin-shell">
+      {/* ---------- Sidebar (desktop / tablet) ---------- */}
+      <aside className="sidebar">
+        <Brand />
+        <nav className="side-nav" aria-label="Admin">
+          {NAV.map((n) => (
+            <button
+              key={n.key}
+              className={`side-link ${view === n.key ? 'active' : ''}`}
+              aria-current={view === n.key ? 'page' : undefined}
+              onClick={() => go(n.key)}
+            >
+              <Icon name={n.icon} size={20} /> {n.label}
             </button>
-          </form>
-        )}
-
-        <ul className="admin-teams">
-          {t.teams.map((team) => (
-            <li key={team.id}>
-              <span className={`num-badge ${team.draw_number == null ? 'is-empty' : ''}`}>
-                {team.draw_number ?? '–'}
-              </span>
-              {editing?.id === team.id ? (
-                <input
-                  className="input"
-                  autoFocus
-                  value={editing.name}
-                  maxLength={60}
-                  onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') saveRename();
-                    if (e.key === 'Escape') setEditing(null);
-                  }}
-                />
-              ) : (
-                <span className="team-list-name">{team.name}</span>
-              )}
-              <span className="row-actions">
-                {editing?.id === team.id ? (
-                  <>
-                    <button className="btn btn-primary btn-sm" onClick={saveRename} disabled={busy}>Save</button>
-                    <button className="btn btn-ghost btn-sm" onClick={() => setEditing(null)}>Cancel</button>
-                  </>
-                ) : (
-                  <>
-                    <button className="btn btn-ghost btn-sm" onClick={() => setEditing({ id: team.id, name: team.name })}>
-                      Rename
-                    </button>
-                    {!locked && team.has_drawn && (
-                      <button className="btn btn-ghost btn-sm" onClick={() => setDialog({ type: 'clear', team })}>
-                        Reset draw
-                      </button>
-                    )}
-                    {!locked && (
-                      <button className="btn btn-ghost btn-sm danger-text" onClick={() => setDialog({ type: 'delete', team })}>
-                        Remove
-                      </button>
-                    )}
-                  </>
-                )}
-              </span>
-            </li>
           ))}
-          {t.teams.length === 0 && <li className="muted">Add the seven participating teams to begin.</li>}
-        </ul>
-      </section>
-
-      {/* ---------- Bunutan lock ---------- */}
-      <section className="card">
-        <div className="card-head">
-          <h2>Bunutan</h2>
-          <span className={`pill ${locked ? 'pill-locked' : 'pill-open'}`}>{locked ? 'Locked' : 'Open'}</span>
+        </nav>
+        <div className="side-foot">
+          <span className="muted small">Signed in as {auth.session.user.email}</span>
+          <Link to="/" className="btn btn-ghost btn-sm"><Icon name="external" size={16} /> View public site</Link>
+          <button className="btn btn-ghost btn-sm" onClick={auth.signOut}><Icon name="logout" size={16} /> Log out</button>
         </div>
-        <div className="progress" aria-label={`${t.drawnCount} of 7 drawn`}>
-          <div className="progress-bar" style={{ width: `${(t.drawnCount / 7) * 100}%` }} />
-        </div>
-        <p className="muted">
-          {locked
-            ? 'The bunutan is locked and the bracket has been generated.'
-            : `${t.drawnCount} of 7 teams have drawn. Numbers are hidden from the public (only you can see them) until you lock. Locking reveals them, generates the bracket, and can't be undone.`}
-        </p>
-        {!locked && (
-          <button className="btn btn-primary" disabled={!allDrawn} onClick={() => setDialog({ type: 'lock' })}>
-            Lock bunutan &amp; generate bracket
-          </button>
-        )}
-      </section>
+      </aside>
 
-      {/* ---------- Bracket ---------- */}
-      <section className="card">
-        <div className="card-head">
-          <h2>Bracket &amp; match results</h2>
-          {resultsLocked && <span className="pill pill-locked">Results locked</span>}
-        </div>
-        {locked && !resultsLocked && (
-          <p className="muted">
-            Nothing is decided automatically. After each real match, click <strong>Select Winner</strong> and choose
-            who won. The winner moves forward on its own.
-          </p>
-        )}
-        <Bracket
-          byCode={t.byCode}
-          byId={t.byId}
-          bunutanLocked={locked}
-          winners={t.winners}
-          admin
-          locked={resultsLocked}
-          onSelectWinner={(match) => setDialog({ type: 'winner', match, choice: match.winner_id || '' })}
-        />
-      </section>
+      <div className="admin-main">
+        {/* ---------- Top bar (mobile) ---------- */}
+        <header className="admin-topbar">
+          <Brand />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Link to="/" className="btn btn-ghost btn-sm" aria-label="View public site"><Icon name="external" size={16} /></Link>
+            <button className="btn btn-ghost btn-sm" onClick={auth.signOut}><Icon name="logout" size={16} /> Log out</button>
+          </div>
+        </header>
 
-      {/* ---------- Finalize ---------- */}
-      {locked && (
-        <section className="card">
-          <h2>Finalize tournament</h2>
-          {resultsLocked ? (
-            <p className="muted">Results are locked. No further changes can be made.</p>
-          ) : (
+        <div className="admin-content">
+          <div className="page-head">
+            <p className="eyebrow">Super Admin</p>
+            <h1>{current.label}</h1>
+          </div>
+
+          {notice && <p className="alert alert-error">{notice}</p>}
+
+          {/* =============== OVERVIEW =============== */}
+          {view === 'overview' && (
             <>
-              <p className="muted">
-                {t.winners.length === 2
-                  ? 'Both semifinal winners are recorded. You can still edit results until you lock them.'
-                  : 'Record both semifinal winners to declare the two official winners.'}
-              </p>
-              <button
-                className="btn btn-primary"
-                disabled={t.winners.length !== 2}
-                onClick={() => setDialog({ type: 'finalize' })}
-              >
-                Lock final results
-              </button>
+              <div className="stat-grid">
+                <div className="stat">
+                  <div className="stat-label">Teams registered</div>
+                  <div className="stat-value">{t.teams.length}<small> / {TEAM_COUNT}</small></div>
+                </div>
+                <div className="stat">
+                  <div className="stat-label">Numbers drawn</div>
+                  <div className="stat-value">{t.drawnCount}<small> / {TEAM_COUNT}</small></div>
+                </div>
+                <div className="stat">
+                  <div className="stat-label">Matches recorded</div>
+                  <div className="stat-value">{t.played}<small> / {matchTotal}</small></div>
+                </div>
+                <div className="stat">
+                  <div className="stat-label">Bunutan</div>
+                  <div className="stat-value" style={{ color: locked ? 'var(--gold)' : 'var(--white)' }}>{locked ? 'Locked' : 'Open'}</div>
+                </div>
+              </div>
+
+              <StatusBanner status={t.status} />
+              <Winners winners={t.winners} locked={resultsLocked} />
+
+              <section className="panel">
+                <div className="panel-head">
+                  <h2>Bracket and match results</h2>
+                  {resultsLocked && <span className="pill pill-locked"><Icon name="lock" size={13} /> Results locked</span>}
+                </div>
+                {locked && !resultsLocked && (
+                  <p className="muted">
+                    Nothing is decided automatically. After each real match, click <strong>Select Winner</strong> and
+                    choose who won. The winner moves forward on its own.
+                  </p>
+                )}
+                <Bracket
+                  byCode={t.byCode}
+                  byId={t.byId}
+                  bunutanLocked={locked}
+                  winners={t.winners}
+                  admin
+                  locked={resultsLocked}
+                  onSelectWinner={(match) => setDialog({ type: 'winner', match, choice: match.winner_id || '' })}
+                />
+              </section>
+
+              {locked && (
+                <section className="panel">
+                  <div className="panel-head"><h2>Finalize tournament</h2></div>
+                  {resultsLocked ? (
+                    <p className="muted" style={{ margin: 0 }}>Results are locked. No further changes can be made.</p>
+                  ) : (
+                    <>
+                      <p className="muted">
+                        {t.winners.length === 2
+                          ? 'Both semifinal winners are recorded. You can still edit results until you lock them.'
+                          : 'Record both semifinal winners to declare the two official winners.'}
+                      </p>
+                      <button
+                        className="btn btn-primary"
+                        disabled={t.winners.length !== 2}
+                        onClick={() => setDialog({ type: 'finalize' })}
+                      >
+                        <Icon name="lock" size={16} /> Lock final results
+                      </button>
+                    </>
+                  )}
+                </section>
+              )}
             </>
           )}
-        </section>
-      )}
+
+          {/* =============== TEAM MANAGEMENT =============== */}
+          {view === 'teams' && (
+            <section className="panel">
+              <div className="panel-head">
+                <h2>Teams</h2>
+                <span className="muted small">{t.teams.length} of {TEAM_COUNT} registered · {t.drawnCount} drawn</span>
+              </div>
+
+              {!locked && (
+                <form className="link-row" style={{ marginTop: 0 }} onSubmit={addTeam}>
+                  <input
+                    className="input"
+                    placeholder={t.teams.length >= TEAM_COUNT ? 'All seven teams registered' : 'New team name'}
+                    value={newName}
+                    maxLength={60}
+                    disabled={t.teams.length >= TEAM_COUNT || busy}
+                    onChange={(e) => setNewName(e.target.value)}
+                  />
+                  <button className="btn btn-primary" disabled={t.teams.length >= TEAM_COUNT || busy || !newName.trim()}>
+                    <Icon name="plus" size={16} /> Add team
+                  </button>
+                </form>
+              )}
+
+              <ul className="admin-list">
+                {t.teams.map((team) => (
+                  <li key={team.id}>
+                    <span className={`num-badge ${team.draw_number == null ? 'is-empty' : ''}`}>
+                      {team.draw_number ?? '–'}
+                    </span>
+                    {editing?.id === team.id ? (
+                      <input
+                        className="input"
+                        autoFocus
+                        value={editing.name}
+                        maxLength={60}
+                        onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') saveRename();
+                          if (e.key === 'Escape') setEditing(null);
+                        }}
+                      />
+                    ) : (
+                      <span className="row-name">{team.name}</span>
+                    )}
+                    <span className="row-actions">
+                      {editing?.id === team.id ? (
+                        <>
+                          <button className="btn btn-primary btn-sm" onClick={saveRename} disabled={busy}>Save</button>
+                          <button className="btn btn-ghost btn-sm" onClick={() => setEditing(null)}>Cancel</button>
+                        </>
+                      ) : (
+                        <>
+                          <button className="btn btn-ghost btn-sm" onClick={() => setEditing({ id: team.id, name: team.name })}>
+                            <Icon name="edit" size={15} /> Rename
+                          </button>
+                          {!locked && team.has_drawn && (
+                            <button className="btn btn-ghost btn-sm" onClick={() => setDialog({ type: 'clear', team })}>
+                              <Icon name="undo" size={15} /> Reset draw
+                            </button>
+                          )}
+                          {!locked && (
+                            <button className="btn btn-ghost btn-sm danger-text" onClick={() => setDialog({ type: 'delete', team })}>
+                              <Icon name="trash" size={15} /> Remove
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </span>
+                  </li>
+                ))}
+                {t.teams.length === 0 && <li className="muted">Add the seven participating teams to begin.</li>}
+              </ul>
+            </section>
+          )}
+
+          {/* =============== BUNUTAN MANAGEMENT =============== */}
+          {view === 'bunutan' && (
+            <>
+              <section className="panel">
+                <div className="panel-head">
+                  <h2>Bunutan status</h2>
+                  <span className={`pill ${locked ? 'pill-locked' : 'pill-open'}`}>{locked ? 'Locked' : 'Open'}</span>
+                </div>
+                <div className="big-count">{t.drawnCount}<small> / {TEAM_COUNT} drawn</small></div>
+                <div className="progress" style={{ margin: '12px 0' }} role="progressbar" aria-valuemin={0} aria-valuemax={TEAM_COUNT} aria-valuenow={t.drawnCount}>
+                  <div className="progress-bar" style={{ width: `${(t.drawnCount / TEAM_COUNT) * 100}%` }} />
+                </div>
+                <p className="muted">
+                  {locked
+                    ? 'The bunutan is locked and the bracket has been generated.'
+                    : `Numbers are hidden from the public (only you can see them) until you lock. Locking reveals them, generates the bracket, and can't be undone.`}
+                </p>
+                {!locked && (
+                  <button className="btn btn-primary" disabled={!allDrawn} onClick={() => setDialog({ type: 'lock' })}>
+                    <Icon name="lock" size={16} /> Lock bunutan &amp; generate bracket
+                  </button>
+                )}
+              </section>
+
+              <section className="panel">
+                <div className="share-grid">
+                  <div>
+                    <h2>Share the bunutan</h2>
+                    <p className="muted">Teams scan the QR code or open the link. No account needed.</p>
+                    <div className="link-row">
+                      <input className="input" readOnly value={drawUrl} onFocus={(e) => e.target.select()} aria-label="Draw page link" />
+                      <button className="btn btn-ghost" onClick={copyLink}>
+                        <Icon name={copied ? 'check' : 'copy'} size={16} /> {copied ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="qr" aria-label="QR code for the draw page">
+                    <QRCodeSVG value={drawUrl} size={140} marginSize={1} />
+                  </div>
+                </div>
+              </section>
+
+              <section className="panel">
+                <div className="panel-head"><h2>Draw status</h2></div>
+                <ul className="admin-list" style={{ marginTop: 0 }}>
+                  {t.teams.map((team) => (
+                    <li key={team.id}>
+                      <span className={`num-badge ${team.draw_number == null ? 'is-empty' : ''}`}>{team.draw_number ?? '–'}</span>
+                      <span className="row-name">{team.name}</span>
+                      <span className={`pill ${team.has_drawn ? 'pill-open' : ''}`}>{team.has_drawn ? 'Drawn' : 'Waiting'}</span>
+                    </li>
+                  ))}
+                  {t.teams.length === 0 && <li className="muted">Register teams first. The bunutan opens once all seven are in.</li>}
+                </ul>
+              </section>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* ---------- Bottom tab bar (mobile) ---------- */}
+      <nav className="bottom-nav" aria-label="Admin">
+        {NAV.map((n) => (
+          <button
+            key={n.key}
+            className={`bottom-link ${view === n.key ? 'active' : ''}`}
+            aria-current={view === n.key ? 'page' : undefined}
+            onClick={() => go(n.key)}
+          >
+            <Icon name={n.icon} size={22} />
+            {n.short}
+          </button>
+        ))}
+      </nav>
 
       {/* ---------- Dialogs ---------- */}
       {dialog?.type === 'delete' && (
@@ -347,7 +475,7 @@ function Dashboard({ auth }) {
           </p>
         </ConfirmDialog>
       )}
-    </>
+    </div>
   );
 }
 
@@ -377,7 +505,7 @@ function WinnerDialog({ dialog, setDialog, byId, busy, error, onCancel, onConfir
         {[a, b].map((team) => (
           <label key={team.id} className={`radio-item ${choice === team.id ? 'is-on' : ''}`}>
             <input type="radio" name="winner" checked={choice === team.id} onChange={() => pick(team.id)} />
-            <span className="num-badge">{team.draw_number}</span>
+            <span className="num-badge" style={{ width: 34, height: 34, fontSize: '1.2rem' }}>{team.draw_number}</span>
             <span>{team.name}</span>
           </label>
         ))}
