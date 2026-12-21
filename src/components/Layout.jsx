@@ -1,17 +1,22 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import Icon from './Icons';
+import ThemeToggle from './ThemeToggle';
+import { ToastProvider } from './Toast';
 import { EVENT } from '../config';
 
-export function Brand({ to = '/' }) {
+export function Brand({ to = '/', sub }) {
   return (
     <Link to={to} className="brand">
       <span className="brand-mark" aria-hidden="true">
         <Icon name="trophy" size={18} />
       </span>
-      <span>
-        {EVENT.brand[0]}
-        <em>{EVENT.brand[1]}</em>
+      <span className="brand-text">
+        <span className="brand-name">
+          {EVENT.brand[0]}
+          <em>{EVENT.brand[1]}</em>
+        </span>
+        {sub && <span className="brand-sub">{sub}</span>}
       </span>
     </Link>
   );
@@ -25,38 +30,49 @@ export default function Layout({ children }) {
   useEffect(() => setOpen(false), [pathname]);
 
   // Admin screens bring their own shell (sidebar / login screen).
-  if (pathname.startsWith('/admin')) return <div className="app">{children}</div>;
+  if (pathname.startsWith('/admin')) {
+    return (
+      <ToastProvider>
+        <div className="app">
+          <div key={pathname} className="page-enter admin-route">{children}</div>
+        </div>
+      </ToastProvider>
+    );
+  }
 
   return (
-    <div className="app">
-      <header className="site-header">
-        <div className="header-inner">
-          <Brand />
-          <button
-            className="menu-btn"
-            aria-label={open ? 'Close menu' : 'Open menu'}
-            aria-expanded={open}
-            onClick={() => setOpen((o) => !o)}
-          >
-            <Icon name={open ? 'close' : 'menu'} />
-          </button>
-          <div className={`nav-panel ${open ? 'open' : ''}`}>
-            <nav className="nav" aria-label="Main">
-              <NavLink to="/" end>Tournament</NavLink>
-              <NavLink to="/draw">Bunutan</NavLink>
-            </nav>
-            <Link to="/draw" className="btn btn-primary btn-sm">Start Bunutan</Link>
+    <ToastProvider>
+      <div className="app">
+        <header className="site-header">
+          <div className="header-inner">
+            <Brand />
+            <button
+              className="icon-btn menu-btn"
+              aria-label={open ? 'Close menu' : 'Open menu'}
+              aria-expanded={open}
+              onClick={() => setOpen((o) => !o)}
+            >
+              <Icon name={open ? 'close' : 'menu'} />
+            </button>
+            <div className={`nav-panel ${open ? 'open' : ''}`}>
+              <nav className="nav" aria-label="Main">
+                <NavLink to="/" end>Tournament</NavLink>
+                <NavLink to="/draw">Bunutan</NavLink>
+              </nav>
+              <ThemeToggle />
+              <Link to="/draw" className="btn btn-primary btn-sm">Start Bunutan</Link>
+            </div>
           </div>
-        </div>
-      </header>
-      <main className="container">{children}</main>
-      <footer className="site-footer">
-        <div className="footer-inner">
-          <span>Results are recorded by the event admin and update live.</span>
-          <Link to="/admin" className="admin-link">Admin</Link>
-        </div>
-      </footer>
-    </div>
+        </header>
+        <main key={pathname} className="container page-enter">{children}</main>
+        <footer className="site-footer">
+          <div className="footer-inner">
+            <span>Results are recorded by the event admin and update live.</span>
+            <Link to="/admin" className="admin-link">Admin</Link>
+          </div>
+        </footer>
+      </div>
+    </ToastProvider>
   );
 }
 

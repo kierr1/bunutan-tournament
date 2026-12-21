@@ -75,8 +75,8 @@ export default function PublicPage() {
           </div>
         </div>
 
-        <aside className="snapshot" aria-label="Tournament snapshot">
-          <h2>Tournament snapshot</h2>
+        <aside className="snapshot stagger" aria-label="Tournament snapshot">
+          <h2><Icon name="live" size={15} /> Tournament snapshot</h2>
           <div className="snap-row">
             <span className="snap-label">Participating teams</span>
             <span className="snap-value">
@@ -119,7 +119,7 @@ export default function PublicPage() {
           <h2>How it works</h2>
           <p>A fair draw, a clear bracket, and results that update the moment the admin records them.</p>
         </div>
-        <div className="info-grid">
+        <div className="info-grid stagger">
           {INFO.map((i) => (
             <div className="info-item" key={i.title}>
               <Icon name={i.icon} size={26} />
@@ -135,8 +135,8 @@ export default function PublicPage() {
           <h2>Bracket</h2>
           <p>Updates live, so there is no need to refresh.</p>
         </div>
-        <div className="panel">
-          <Bracket byCode={t.byCode} byId={t.byId} bunutanLocked={locked} winners={t.winners} />
+        <div className="panel bracket-panel">
+          <Bracket byCode={t.byCode} byId={t.byId} bunutanLocked={locked} />
         </div>
       </section>
 
@@ -153,7 +153,7 @@ export default function PublicPage() {
             <p>Teams appear here as soon as the admin registers them.</p>
           </div>
         ) : (
-          <ul className="team-grid">
+          <ul className="team-grid stagger">
             {sorted.map((team) => (
               <li className="team-tile" key={team.id}>
                 <span className={`num-badge ${team.draw_number == null ? 'is-empty' : ''}`}>

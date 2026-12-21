@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { supabase, errorMessage } from '../supabaseClient';
@@ -9,12 +9,14 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import Icon from '../components/Icons';
 import { Brand } from '../components/Layout';
 import StatusBanner from '../components/StatusBanner';
+import ThemeToggle from '../components/ThemeToggle';
+import { useToast } from '../components/Toast';
 import Winners from '../components/Winners';
 
 const NAV = [
-  { key: 'overview', label: 'Overview', short: 'Overview', icon: 'grid' },
-  { key: 'teams', label: 'Team Management', short: 'Teams', icon: 'users' },
-  { key: 'bunutan', label: 'Bunutan Management', short: 'Bunutan', icon: 'cards' },
+  { key: 'overview', label: 'Overview', sub: 'Live status, bracket and results', icon: 'grid' },
+  { key: 'teams', label: 'Team Management', sub: 'Register, rename and manage teams', icon: 'users' },
+  { key: 'bunutan', label: 'Bunutan Management', sub: 'Draw progress, sharing and locking', icon: 'cards' },
 ];
 
 function friendly(error) {
@@ -41,17 +43,26 @@ export default function AdminDashboard({ auth }) {
 
 function Dashboard({ auth }) {
   const t = useTournament();
+  const toast = useToast();
   const [view, setView] = useState(() => {
     const h = window.location.hash.slice(1);
     return NAV.some((n) => n.key === h) ? h : 'overview';
   });
+  const [collapsed, setCollapsed] = useState(false); // icon-only rail on desktop
+  const [drawer, setDrawer] = useState(false); // slide-in sidebar on small screens
   const [newName, setNewName] = useState('');
   const [editing, setEditing] = useState(null); // {id, name}
   const [dialog, setDialog] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
   const [dialogError, setDialogError] = useState('');
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!drawer) return undefined;
+    const onKey = (e) => e.key === 'Escape' && setDrawer(false);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [drawer]);
 
   if (t.loading) {
     return (
@@ -67,10 +78,12 @@ function Dashboard({ auth }) {
   const drawUrl = `${window.location.origin}/draw`;
   const allDrawn = t.teams.length === TEAM_COUNT && t.drawnCount === TEAM_COUNT;
   const matchTotal = t.matches.length || 5;
+  const activeIdx = Math.max(0, NAV.findIndex((n) => n.key === view));
+  const current = NAV[activeIdx];
 
   const go = (key) => {
     setView(key);
-    setNotice('');
+    setDrawer(false);
     window.history.replaceState(null, '', `#${key}`);
     window.scrollTo({ top: 0 });
   };
@@ -80,20 +93,20 @@ function Dashboard({ auth }) {
     setDialogError('');
   };
 
-  // Runs a server call, shows errors in the dialog (or page), reloads on success.
-  async function run(fn, { keepOpenOnError = true } = {}) {
+  // Runs a server call. Errors show in the dialog (or as a toast); success shows a toast and reloads.
+  async function run(fn, { success } = {}) {
     setBusy(true);
     setDialogError('');
-    setNotice('');
     const { error } = await fn();
     setBusy(false);
     if (error) {
       const msg = friendly(error);
-      if (dialog && keepOpenOnError) setDialogError(msg);
-      else setNotice(msg);
+      if (dialog) setDialogError(msg);
+      else toast.error(msg);
       return false;
     }
     closeDialog();
+    if (success) toast.success(success);
     await t.reload();
     return true;
   }
@@ -102,14 +115,14 @@ function Dashboard({ auth }) {
     e.preventDefault();
     const name = newName.trim();
     if (!name) return;
-    const ok = await run(() => supabase.from('teams').insert({ name }));
+    const ok = await run(() => supabase.from('teams').insert({ name }), { success: `${name} added` });
     if (ok) setNewName('');
   }
 
   async function saveRename() {
     const name = editing.name.trim();
     if (!name) return;
-    const ok = await run(() => supabase.from('teams').update({ name }).eq('id', editing.id));
+    const ok = await run(() => supabase.from('teams').update({ name }).eq('id', editing.id), { success: 'Team renamed' });
     if (ok) setEditing(null);
   }
 
@@ -117,60 +130,78 @@ function Dashboard({ auth }) {
     try {
       await navigator.clipboard.writeText(drawUrl);
       setCopied(true);
+      toast.success('Draw link copied');
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      setNotice('Copy failed. Select the link and copy it manually.');
+      toast.error('Copy failed. Select the link and copy it manually.');
     }
   }
 
-  const current = NAV.find((n) => n.key === view);
+  const statusTone = t.status.key === 'final' || t.status.key === 'complete' ? 'gold' : t.status.key === 'registration' ? 'muted' : 'green';
 
   return (
-    <div className="admin-shell">
-      {/* ---------- Sidebar (desktop / tablet) ---------- */}
-      <aside className="sidebar">
-        <Brand />
-        <nav className="side-nav" aria-label="Admin">
+    <div className={`admin-shell ${collapsed ? 'is-collapsed' : ''} ${drawer ? 'drawer-open' : ''}`}>
+      {/* ---------- Sidebar: icon rail on desktop, slide-in drawer on small screens ---------- */}
+      <aside className="sidebar" aria-label="Admin navigation">
+        <div className="side-top">
+          <Brand sub="Tournament control" />
+          <button className="icon-btn collapse-btn" onClick={() => setCollapsed((c) => !c)} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+            <Icon name={collapsed ? 'expand' : 'collapse'} />
+          </button>
+          <button className="icon-btn drawer-close" onClick={() => setDrawer(false)} aria-label="Close menu">
+            <Icon name="close" />
+          </button>
+        </div>
+
+        <nav className="side-nav" style={{ '--idx': activeIdx }} aria-label="Admin">
+          <span className="nav-indicator" aria-hidden="true" />
           {NAV.map((n) => (
             <button
               key={n.key}
               className={`side-link ${view === n.key ? 'active' : ''}`}
               aria-current={view === n.key ? 'page' : undefined}
+              title={n.label}
               onClick={() => go(n.key)}
             >
-              <Icon name={n.icon} size={20} /> {n.label}
+              <Icon name={n.icon} size={19} />
+              <span className="side-text">{n.label}</span>
             </button>
           ))}
         </nav>
+
         <div className="side-foot">
-          <span className="muted small">Signed in as {auth.session.user.email}</span>
-          <Link to="/" className="btn btn-ghost btn-sm"><Icon name="external" size={16} /> View public site</Link>
-          <button className="btn btn-ghost btn-sm" onClick={auth.signOut}><Icon name="logout" size={16} /> Log out</button>
+          <span className="side-email side-text" title={auth.session.user.email}>{auth.session.user.email}</span>
+          <ThemeToggle className="side-btn" label />
+          <Link to="/" className="icon-btn side-btn" title="View public site">
+            <Icon name="external" /> <span className="side-text">View public site</span>
+          </Link>
+          <button className="icon-btn side-btn" onClick={auth.signOut} title="Log out">
+            <Icon name="logout" /> <span className="side-text">Log out</span>
+          </button>
         </div>
       </aside>
+      <div className="scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
 
       <div className="admin-main">
-        {/* ---------- Top bar (mobile) ---------- */}
+        {/* ---------- Top bar ---------- */}
         <header className="admin-topbar">
-          <Brand />
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Link to="/" className="btn btn-ghost btn-sm" aria-label="View public site"><Icon name="external" size={16} /></Link>
-            <button className="btn btn-ghost btn-sm" onClick={auth.signOut}><Icon name="logout" size={16} /> Log out</button>
+          <button className="icon-btn menu-open" onClick={() => setDrawer(true)} aria-label="Open menu" aria-expanded={drawer}>
+            <Icon name="menu" />
+          </button>
+          <div className="top-title">
+            <h1>{current.label}</h1>
+            <p className="muted small">{current.sub}</p>
           </div>
+          <span className={`status-chip tone-${statusTone}`} title={t.status.label}>
+            <span className="live-dot" aria-hidden="true" /> <span className="chip-text">{t.status.label}</span>
+          </span>
         </header>
 
-        <div className="admin-content">
-          <div className="page-head">
-            <p className="eyebrow">Super Admin</p>
-            <h1>{current.label}</h1>
-          </div>
-
-          {notice && <p className="alert alert-error">{notice}</p>}
-
+        <div className="admin-content page-enter" key={view}>
           {/* =============== OVERVIEW =============== */}
           {view === 'overview' && (
             <>
-              <div className="stat-grid">
+              <div className="stat-strip stagger">
                 <div className="stat">
                   <div className="stat-label">Teams registered</div>
                   <div className="stat-value">{t.teams.length}<small> / {TEAM_COUNT}</small></div>
@@ -185,7 +216,7 @@ function Dashboard({ auth }) {
                 </div>
                 <div className="stat">
                   <div className="stat-label">Bunutan</div>
-                  <div className="stat-value" style={{ color: locked ? 'var(--gold)' : 'var(--white)' }}>{locked ? 'Locked' : 'Open'}</div>
+                  <div className={`stat-value ${locked ? 'gold' : ''}`}>{locked ? 'Locked' : 'Open'}</div>
                 </div>
               </div>
 
@@ -194,20 +225,20 @@ function Dashboard({ auth }) {
 
               <section className="panel">
                 <div className="panel-head">
-                  <h2>Bracket and match results</h2>
+                  <div>
+                    <h2>Bracket and match results</h2>
+                    {locked && !resultsLocked && (
+                      <p className="muted small" style={{ margin: 0 }}>
+                        After each real match, press <strong>Select Winner</strong>. The winner advances on its own.
+                      </p>
+                    )}
+                  </div>
                   {resultsLocked && <span className="pill pill-locked"><Icon name="lock" size={13} /> Results locked</span>}
                 </div>
-                {locked && !resultsLocked && (
-                  <p className="muted">
-                    Nothing is decided automatically. After each real match, click <strong>Select Winner</strong> and
-                    choose who won. The winner moves forward on its own.
-                  </p>
-                )}
                 <Bracket
                   byCode={t.byCode}
                   byId={t.byId}
                   bunutanLocked={locked}
-                  winners={t.winners}
                   admin
                   locked={resultsLocked}
                   onSelectWinner={(match) => setDialog({ type: 'winner', match, choice: match.winner_id || '' })}
@@ -215,25 +246,21 @@ function Dashboard({ auth }) {
               </section>
 
               {locked && (
-                <section className="panel">
-                  <div className="panel-head"><h2>Finalize tournament</h2></div>
-                  {resultsLocked ? (
-                    <p className="muted" style={{ margin: 0 }}>Results are locked. No further changes can be made.</p>
-                  ) : (
-                    <>
-                      <p className="muted">
-                        {t.winners.length === 2
+                <section className="panel panel-row">
+                  <div>
+                    <h2>Finalize tournament</h2>
+                    <p className="muted" style={{ margin: 0 }}>
+                      {resultsLocked
+                        ? 'Results are locked. No further changes can be made.'
+                        : t.winners.length === 2
                           ? 'Both semifinal winners are recorded. You can still edit results until you lock them.'
                           : 'Record both semifinal winners to declare the two official winners.'}
-                      </p>
-                      <button
-                        className="btn btn-primary"
-                        disabled={t.winners.length !== 2}
-                        onClick={() => setDialog({ type: 'finalize' })}
-                      >
-                        <Icon name="lock" size={16} /> Lock final results
-                      </button>
-                    </>
+                    </p>
+                  </div>
+                  {!resultsLocked && (
+                    <button className="btn btn-primary" disabled={t.winners.length !== 2} onClick={() => setDialog({ type: 'finalize' })}>
+                      <Icon name="lock" size={16} /> Lock final results
+                    </button>
                   )}
                 </section>
               )}
@@ -249,7 +276,7 @@ function Dashboard({ auth }) {
               </div>
 
               {!locked && (
-                <form className="link-row" style={{ marginTop: 0 }} onSubmit={addTeam}>
+                <form className="add-row" onSubmit={addTeam}>
                   <input
                     className="input"
                     placeholder={t.teams.length >= TEAM_COUNT ? 'All seven teams registered' : 'New team name'}
@@ -264,12 +291,10 @@ function Dashboard({ auth }) {
                 </form>
               )}
 
-              <ul className="admin-list">
+              <ul className="admin-list stagger">
                 {t.teams.map((team) => (
                   <li key={team.id}>
-                    <span className={`num-badge ${team.draw_number == null ? 'is-empty' : ''}`}>
-                      {team.draw_number ?? '–'}
-                    </span>
+                    <span className={`num-badge ${team.draw_number == null ? 'is-empty' : ''}`}>{team.draw_number ?? '–'}</span>
                     {editing?.id === team.id ? (
                       <input
                         className="input"
@@ -325,13 +350,13 @@ function Dashboard({ auth }) {
                   <span className={`pill ${locked ? 'pill-locked' : 'pill-open'}`}>{locked ? 'Locked' : 'Open'}</span>
                 </div>
                 <div className="big-count">{t.drawnCount}<small> / {TEAM_COUNT} drawn</small></div>
-                <div className="progress" style={{ margin: '12px 0' }} role="progressbar" aria-valuemin={0} aria-valuemax={TEAM_COUNT} aria-valuenow={t.drawnCount}>
+                <div className="progress" style={{ margin: '14px 0' }} role="progressbar" aria-valuemin={0} aria-valuemax={TEAM_COUNT} aria-valuenow={t.drawnCount}>
                   <div className="progress-bar" style={{ width: `${(t.drawnCount / TEAM_COUNT) * 100}%` }} />
                 </div>
                 <p className="muted">
                   {locked
                     ? 'The bunutan is locked and the bracket has been generated.'
-                    : `Numbers are hidden from the public (only you can see them) until you lock. Locking reveals them, generates the bracket, and can't be undone.`}
+                    : 'Numbers are hidden from the public (only you can see them) until you lock. Locking reveals them, generates the bracket, and can’t be undone.'}
                 </p>
                 {!locked && (
                   <button className="btn btn-primary" disabled={!allDrawn} onClick={() => setDialog({ type: 'lock' })}>
@@ -360,7 +385,7 @@ function Dashboard({ auth }) {
 
               <section className="panel">
                 <div className="panel-head"><h2>Draw status</h2></div>
-                <ul className="admin-list" style={{ marginTop: 0 }}>
+                <ul className="admin-list stagger">
                   {t.teams.map((team) => (
                     <li key={team.id}>
                       <span className={`num-badge ${team.draw_number == null ? 'is-empty' : ''}`}>{team.draw_number ?? '–'}</span>
@@ -376,21 +401,6 @@ function Dashboard({ auth }) {
         </div>
       </div>
 
-      {/* ---------- Bottom tab bar (mobile) ---------- */}
-      <nav className="bottom-nav" aria-label="Admin">
-        {NAV.map((n) => (
-          <button
-            key={n.key}
-            className={`bottom-link ${view === n.key ? 'active' : ''}`}
-            aria-current={view === n.key ? 'page' : undefined}
-            onClick={() => go(n.key)}
-          >
-            <Icon name={n.icon} size={22} />
-            {n.short}
-          </button>
-        ))}
-      </nav>
-
       {/* ---------- Dialogs ---------- */}
       {dialog?.type === 'delete' && (
         <ConfirmDialog
@@ -400,7 +410,7 @@ function Dashboard({ auth }) {
           busy={busy}
           error={dialogError}
           onCancel={closeDialog}
-          onConfirm={() => run(() => supabase.from('teams').delete().eq('id', dialog.team.id))}
+          onConfirm={() => run(() => supabase.from('teams').delete().eq('id', dialog.team.id), { success: `${dialog.team.name} removed` })}
         >
           <p><strong>{dialog.team.name}</strong> will be removed from the tournament.</p>
         </ConfirmDialog>
@@ -414,7 +424,7 @@ function Dashboard({ auth }) {
           busy={busy}
           error={dialogError}
           onCancel={closeDialog}
-          onConfirm={() => run(() => supabase.rpc('admin_clear_draw', { p_team_id: dialog.team.id }))}
+          onConfirm={() => run(() => supabase.rpc('admin_clear_draw', { p_team_id: dialog.team.id }), { success: 'Draw reset' })}
         >
           <p>
             <strong>{dialog.team.name}</strong> will give up number <strong>{dialog.team.draw_number}</strong> and
@@ -430,7 +440,7 @@ function Dashboard({ auth }) {
           busy={busy}
           error={dialogError}
           onCancel={closeDialog}
-          onConfirm={() => run(() => supabase.rpc('lock_bunutan'))}
+          onConfirm={() => run(() => supabase.rpc('lock_bunutan'), { success: 'Bunutan locked and bracket generated' })}
         >
           <p>
             This freezes all team numbers and generates the bracket: 1 vs 2, 3 vs 4, 5 vs 6, with number 7 getting a
@@ -448,12 +458,14 @@ function Dashboard({ auth }) {
           error={dialogError}
           onCancel={closeDialog}
           onConfirm={() =>
-            run(() =>
-              supabase.rpc('set_match_winner', {
-                p_code: dialog.match.code,
-                p_winner: dialog.choice || null,
-                p_confirm: Boolean(dialog.match.winner_id),
-              })
+            run(
+              () =>
+                supabase.rpc('set_match_winner', {
+                  p_code: dialog.match.code,
+                  p_winner: dialog.choice || null,
+                  p_confirm: Boolean(dialog.match.winner_id),
+                }),
+              { success: dialog.choice ? 'Winner recorded' : 'Result cleared' }
             )
           }
         />
@@ -467,7 +479,7 @@ function Dashboard({ auth }) {
           busy={busy}
           error={dialogError}
           onCancel={closeDialog}
-          onConfirm={() => run(() => supabase.rpc('finalize_results'))}
+          onConfirm={() => run(() => supabase.rpc('finalize_results'), { success: 'Final results locked' })}
         >
           <p>
             The official winners will be <strong>{t.winners.map((w) => w.name).join(' and ')}</strong>. After locking,
@@ -505,7 +517,7 @@ function WinnerDialog({ dialog, setDialog, byId, busy, error, onCancel, onConfir
         {[a, b].map((team) => (
           <label key={team.id} className={`radio-item ${choice === team.id ? 'is-on' : ''}`}>
             <input type="radio" name="winner" checked={choice === team.id} onChange={() => pick(team.id)} />
-            <span className="num-badge" style={{ width: 34, height: 34, fontSize: '1.2rem' }}>{team.draw_number}</span>
+            <span className="num-badge sm">{team.draw_number}</span>
             <span>{team.name}</span>
           </label>
         ))}

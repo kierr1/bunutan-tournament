@@ -33,7 +33,7 @@ export default function AdminLogin({ auth }) {
     <div className="login-screen">
       <div className="login-box">
         <Brand />
-        <section className="login-card">
+        <section className="login-card page-enter">
           <p className="eyebrow"><Icon name="shield" size={14} /> Super Admin</p>
           <h1>Sign in</h1>
 

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 export default function ConfirmDialog({
   title,
@@ -11,20 +11,32 @@ export default function ConfirmDialog({
   onConfirm,
   onCancel,
 }) {
+  const [closing, setClosing] = useState(false);
+
+  // Play the exit transition before telling the parent to unmount the dialog.
+  const cancel = useCallback(() => {
+    if (closing) return;
+    setClosing(true);
+    setTimeout(onCancel, 170);
+  }, [closing, onCancel]);
+
   useEffect(() => {
-    const onKey = (e) => e.key === 'Escape' && !busy && onCancel();
+    const onKey = (e) => e.key === 'Escape' && !busy && cancel();
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [busy, onCancel]);
+  }, [busy, cancel]);
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !busy && onCancel()}>
+    <div
+      className={`modal-backdrop ${closing ? 'is-closing' : ''}`}
+      onMouseDown={(e) => e.target === e.currentTarget && !busy && cancel()}
+    >
       <div className="modal" role="dialog" aria-modal="true" aria-label={title}>
         <h3>{title}</h3>
         <div className="modal-body">{children}</div>
         {error && <p className="alert alert-error">{error}</p>}
         <div className="modal-actions">
-          <button className="btn btn-ghost" onClick={onCancel} disabled={busy}>
+          <button className="btn btn-ghost" onClick={cancel} disabled={busy}>
             Cancel
           </button>
           <button

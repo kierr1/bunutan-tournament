@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { supabase, errorMessage } from '../supabaseClient';
 import { useTournament } from '../hooks/useTournament';
 import { TEAM_COUNT } from '../config';
+import Celebration from '../components/Celebration';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Icon from '../components/Icons';
 
@@ -16,7 +17,7 @@ const saveMine = (teamId, number) => {
   try { localStorage.setItem(KEY, JSON.stringify({ ...readMine(), [teamId]: number })); } catch { /* ignore */ }
 };
 
-const STEPS = ['Find your team', 'Draw a card', 'Confirmed'];
+const STEPS = ['Find your team', 'Draw a ball', 'Confirmed'];
 
 function Stepper({ step }) {
   return (
@@ -29,7 +30,7 @@ function Stepper({ step }) {
             className={`step ${n < step ? 'is-done' : ''} ${n === step ? 'is-current' : ''}`}
             aria-current={n === step ? 'step' : undefined}
           >
-            <span className="step-dot">{n < step ? <Icon name="check" size={14} /> : n}</span>
+            <span className="step-dot">{n < step ? <Icon name="check" size={13} strokeWidth={2.4} /> : n}</span>
             <span className="step-label">{label}</span>
           </li>
         );
@@ -38,22 +39,25 @@ function Stepper({ step }) {
   );
 }
 
-function Progress({ drawn }) {
+// Seven dots: used ones are muted, remaining ones are gold rings. Updates the moment someone draws.
+function Tracker({ drawn }) {
+  const left = TEAM_COUNT - drawn;
   return (
-    <div>
-      <div className="progress-label">
-        <span>Bunutan progress</span>
-        <b>{drawn} of {TEAM_COUNT} drawn</b>
+    <div className="tracker" role="progressbar" aria-valuemin={0} aria-valuemax={TEAM_COUNT} aria-valuenow={drawn}>
+      <div className="dot-row">
+        {Array.from({ length: TEAM_COUNT }, (_, i) => (
+          <span key={i} className={i < drawn ? 'is-used' : 'is-open'} style={{ '--i': i }} />
+        ))}
       </div>
-      <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={TEAM_COUNT} aria-valuenow={drawn}>
-        <div className="progress-bar" style={{ width: `${(drawn / TEAM_COUNT) * 100}%` }} />
-      </div>
+      <span className="tracker-text">
+        <b>{left}</b> {left === 1 ? 'number' : 'numbers'} left · {drawn} of {TEAM_COUNT} drawn
+      </span>
     </div>
   );
 }
 
 // Slot-machine style reveal. The cycling digits are decoration only; it always settles on the real number.
-function RevealCard({ number, animate }) {
+function RevealBall({ number, animate }) {
   const [shown, setShown] = useState(animate ? null : number);
   const [settled, setSettled] = useState(!animate);
 
@@ -68,20 +72,24 @@ function RevealCard({ number, animate }) {
     let ticks = 0;
     const id = setInterval(() => {
       ticks += 1;
-      if (ticks > 16) {
+      if (ticks > 18) {
         clearInterval(id);
         setShown(number);
         setSettled(true);
       } else {
         setShown(1 + Math.floor(Math.random() * TEAM_COUNT));
       }
-    }, 90);
+    }, 85);
     return () => clearInterval(id);
   }, [number, animate]);
 
   return (
-    <div className={`reveal-card ${settled && animate ? 'is-settled' : ''}`} role="img" aria-label={`Your number is ${number}`}>
-      <span className={`reveal-num ${settled ? '' : 'is-rolling'}`}>{shown ?? '?'}</span>
+    <div
+      className={`reveal-ball ${settled ? 'is-settled' : 'is-rolling'} ${animate ? 'is-animated' : ''}`}
+      role="img"
+      aria-label={`Your number is ${number}`}
+    >
+      <span className="reveal-num">{shown ?? '?'}</span>
     </div>
   );
 }
@@ -91,7 +99,7 @@ export default function DrawPage() {
   const [teamId, setTeamId] = useState(null);
   const [query, setQuery] = useState('');
   const [confirming, setConfirming] = useState(false);
-  const [picked, setPicked] = useState(null); // which face-down card was tapped (visual only)
+  const [picked, setPicked] = useState(null); // which ball was tapped (visual only)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [revealed, setRevealed] = useState(null); // number just drawn in this session
@@ -110,9 +118,9 @@ export default function DrawPage() {
   if (t.teams.length < TEAM_COUNT) {
     return (
       <div className="draw-wrap">
-        <section className="draw-panel center">
-          <Icon name="lock" size={32} className="gold" />
-          <h1 style={{ fontSize: '2.4rem', marginTop: 10 }}>The bunutan hasn't opened yet</h1>
+        <section className="stage-panel dark-scope">
+          <Icon name="lock" size={30} className="gold" strokeWidth={1.5} />
+          <h1 className="stage-title">The bunutan hasn't opened yet</h1>
           <p className="muted">It opens once all seven teams are registered. Please check back soon.</p>
           <Link to="/" className="btn btn-ghost">View the tournament</Link>
         </section>
@@ -123,9 +131,9 @@ export default function DrawPage() {
   if (t.flags.bunutan_locked) {
     return (
       <div className="draw-wrap">
-        <section className="draw-panel center">
-          <Icon name="lock" size={32} className="gold" />
-          <h1 style={{ fontSize: '2.4rem', marginTop: 10 }}>The bunutan is closed</h1>
+        <section className="stage-panel dark-scope">
+          <Icon name="lock" size={30} className="gold" strokeWidth={1.5} />
+          <h1 className="stage-title">The bunutan is closed</h1>
           <p className="muted">All numbers have been assigned. Follow the bracket on the tournament page.</p>
           <Link to="/" className="btn btn-primary">View the bracket</Link>
         </section>
@@ -133,7 +141,7 @@ export default function DrawPage() {
     );
   }
 
-  async function drawCard() {
+  async function drawBall() {
     setBusy(true);
     setError('');
     // The team never picks a number: the server draws one at random for them.
@@ -153,37 +161,41 @@ export default function DrawPage() {
 
   const mine = team ? readMine()[team.id] : null;
 
-  // ---- Step 3: reveal / already drawn
+  // ---- Step 3: centre-stage reveal / already drawn
   if (team && (revealed != null || team.has_drawn)) {
     const number = revealed ?? mine;
+    const fresh = revealed != null;
     return (
       <div className="draw-wrap">
         <Stepper step={3} />
-        <section className="draw-panel reveal-wrap">
+        <section className="stage-panel stage-final dark-scope">
+          <div className="spotlight" aria-hidden="true" />
+          {fresh && <Celebration delay={1700} />}
           <span className="confirm-badge">
-            <Icon name="check" size={16} /> {revealed != null ? 'Draw confirmed' : 'Already drawn'}
+            <Icon name="check" size={15} strokeWidth={2.4} /> {fresh ? 'Draw confirmed' : 'Already drawn'}
           </span>
-          <h1 style={{ fontSize: 'clamp(2.2rem, 7vw, 3.4rem)' }}>{team.name}</h1>
+          <h1 className="stage-title">{team.name}</h1>
           {number != null ? (
             <>
-              <RevealCard number={number} animate={revealed != null} />
-              <p className="muted" style={{ maxWidth: '46ch', margin: '0 auto 22px' }}>
-                This is your official bunutan number. Keep it to yourself: every team's number stays hidden from
-                everyone else until the admin locks the bunutan.
+              <RevealBall number={number} animate={fresh} />
+              <p className="stage-note">
+                This is your official bunutan number. Keep it to yourself: every team's number stays hidden until the
+                admin locks the bunutan.
               </p>
             </>
           ) : (
             <>
-              <div className="reveal-card is-hidden" aria-hidden="true">
-                <span className="reveal-num">?</span>
+              <div className="reveal-ball is-hidden" aria-hidden="true">
+                <span className="reveal-num"><Icon name="lock" size={64} strokeWidth={1.2} /></span>
               </div>
-              <p className="muted" style={{ maxWidth: '46ch', margin: '0 auto 22px' }}>
+              <p className="stage-note">
                 This team has already drawn. Numbers are hidden from everyone until the admin locks the bunutan, then
                 they appear on the tournament page.
               </p>
             </>
           )}
-          <div className="row-gap">
+          <Tracker drawn={t.drawnCount} />
+          <div className="row-gap" style={{ marginTop: 22 }}>
             <Link to="/" className="btn btn-primary">View the tournament</Link>
             <button
               className="btn btn-ghost"
@@ -207,88 +219,101 @@ export default function DrawPage() {
     return (
       <div className="draw-wrap">
         <Stepper step={1} />
-        <section className="draw-panel">
-          <h1 style={{ fontSize: 'clamp(2.2rem, 6vw, 3rem)' }}>Find your team</h1>
-          <p className="muted">Type or pick your registered team name. No account or password needed.</p>
-          <div style={{ margin: '16px 0 18px' }}><Progress drawn={t.drawnCount} /></div>
-          <div className="input-icon">
-            <Icon name="search" size={18} />
-            <input
-              className="input"
-              type="search"
-              placeholder="Search team name…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              autoComplete="off"
-            />
+        <section className="stage-panel dark-scope">
+          <span className="live-tag"><span className="live-pulse" /> Live bunutan</span>
+          <h1 className="stage-title">Find your team</h1>
+          <p className="muted stage-sub">Type or pick your registered team name. No account or password needed.</p>
+          <Tracker drawn={t.drawnCount} />
+          <div className="pick-box">
+            <div className="input-icon">
+              <Icon name="search" size={18} />
+              <input
+                className="input"
+                type="search"
+                placeholder="Search team name…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                autoComplete="off"
+              />
+            </div>
+            <ul className="pick-list stagger">
+              {list.map((x) => (
+                <li key={x.id}>
+                  <button className="pick-item" onClick={() => setTeamId(x.id)}>
+                    <span>
+                      <span className="avatar" aria-hidden="true">{x.name.trim().charAt(0).toUpperCase()}</span>
+                      {x.name}
+                    </span>
+                    {x.has_drawn ? <span className="tag tag-win">Already drawn</span> : <Icon name="arrow" size={18} className="gold" />}
+                  </button>
+                </li>
+              ))}
+              {list.length === 0 && <li className="muted">No team matches “{query}”.</li>}
+            </ul>
           </div>
-          <ul className="pick-list">
-            {list.map((x) => (
-              <li key={x.id}>
-                <button className="pick-item" onClick={() => setTeamId(x.id)}>
-                  <span>
-                    <span className="avatar" aria-hidden="true">{x.name.trim().charAt(0).toUpperCase()}</span>
-                    {x.name}
-                  </span>
-                  {x.has_drawn ? <span className="tag tag-win">Already drawn</span> : <Icon name="arrow" size={18} className="gold" />}
-                </button>
-              </li>
-            ))}
-            {list.length === 0 && <li className="muted">No team matches “{query}”.</li>}
-          </ul>
         </section>
       </div>
     );
   }
 
-  // ---- Step 2: pick a hidden card
+  // ---- Step 2: pick a ball
   const remaining = TEAM_COUNT - t.drawnCount;
+  const hasPick = confirming && picked != null;
   return (
     <div className="draw-wrap">
       <Stepper step={2} />
-      <section className="draw-panel">
-        <div className="draw-head">
-          <p className="eyebrow">Drawing for</p>
-          <h1 style={{ fontSize: 'clamp(2.2rem, 6vw, 3.2rem)' }}>{team.name}</h1>
-          <p className="muted" style={{ maxWidth: '52ch', margin: '0 auto' }}>
-            Pick any face-down card. The number is drawn at random on the server and stays hidden until you pick.
-            {' '}{remaining} of {TEAM_COUNT} cards left.
-          </p>
+      <section className="stage-panel dark-scope">
+        <span className="live-tag"><span className="live-pulse" /> Live bunutan</span>
+        <p className="stage-for">Drawing for</p>
+        <h1 className="stage-title">{team.name}</h1>
+        <p className="muted stage-sub">
+          Pick any ball. The number is drawn at random on the server and stays hidden until you pick.
+        </p>
+
+        <div className="selection-tray">
+          <div>
+            <span className="tray-label">Your selection</span>
+            <span className="tray-hint">{hasPick ? 'Ready to draw' : 'Nothing selected yet'}</span>
+          </div>
+          <span className={`tray-slot ${hasPick ? 'is-filled' : ''}`} aria-hidden="true">
+            {hasPick ? '?' : ''}
+          </span>
         </div>
-        <Progress drawn={t.drawnCount} />
-        <div className="draw-grid">
+
+        <div className={`ball-grid ${hasPick ? 'has-selection' : ''}`}>
           {Array.from({ length: TEAM_COUNT }, (_, i) => {
             const gone = i >= remaining;
             return (
-              <button
-                key={i}
-                className={`draw-card ${gone ? 'is-taken' : ''} ${confirming && picked === i ? 'is-selected' : ''}`}
-                disabled={gone || busy}
-                onClick={() => {
-                  setError('');
-                  setPicked(i);
-                  setConfirming(true);
-                }}
-                aria-label={gone ? 'Card already drawn' : 'Face-down card, tap to draw'}
-              >
-                <span className="card-emblem">
-                  <Icon name={gone ? 'check' : 'trophy'} size={gone ? 22 : 26} />
-                </span>
-                <span className="card-cap">{gone ? 'Drawn' : 'Tap to draw'}</span>
-              </button>
+              <div className="ball-cell" style={{ '--i': i }} key={i}>
+                <button
+                  className={`ball ${gone ? 'is-taken' : ''} ${hasPick && picked === i ? 'is-selected' : ''}`}
+                  disabled={gone || busy}
+                  onClick={() => {
+                    setError('');
+                    setPicked(i);
+                    setConfirming(true);
+                  }}
+                  aria-label={gone ? 'Ball already drawn' : 'Hidden ball, select to draw'}
+                >
+                  {gone ? <Icon name="check" size={26} strokeWidth={1.8} /> : '?'}
+                </button>
+                <span className="ball-cap">{gone ? 'Drawn' : 'Available'}</span>
+              </div>
             );
           })}
         </div>
+
+        <Tracker drawn={t.drawnCount} />
         {error && !confirming && <p className="alert alert-error">{error}</p>}
-        <button className="btn btn-ghost" onClick={() => setTeamId(null)}>← Not your team?</button>
+        <button className="btn btn-ghost" style={{ marginTop: 22 }} onClick={() => setTeamId(null)}>← Not your team?</button>
 
         {confirming && (
           <ConfirmDialog
-            title="Draw this card?"
+            title="Draw this ball?"
             confirmLabel="Yes, draw it"
             busy={busy}
             error={error}
-            onConfirm={drawCard}
+            onConfirm={drawBall}
             onCancel={() => {
               setConfirming(false);
               setPicked(null);
